@@ -14,6 +14,7 @@ Solo usa la librería estándar. Respeta el proxy del entorno (HTTPS_PROXY).
 """
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -124,6 +125,18 @@ def main():
     if failures:
         print(f'⚠ {len(failures)} fallos: {failures[:5]}', file=sys.stderr)
         return 1
+    bundled = Path(__file__).resolve().parents[1] / 'assets/data/rv1960.json'
+    if args.out.resolve() == bundled:
+        name = {
+            'spa_rvg': 'Reina-Valera Gómez',
+            'spa_r09': 'Reina-Valera 1909',
+        }.get(args.translation, f'Biblia de desarrollo ({args.translation})')
+        args.out.with_name('edition.json').write_text(json.dumps({
+            'id': 'dev-import',
+            'name': name,
+            'credit': '',
+            'sha256': hashlib.sha256(args.out.read_bytes()).hexdigest(),
+        }, ensure_ascii=False), encoding='utf-8')
     return 0
 
 

@@ -49,6 +49,8 @@ app.*.map.json
 # Cada quien debe aportar los suyos. Ver README.
 /assets/data/rv1960.json
 /assets/data/headings.json
+/assets/data/edition.json
+/distribution/
 
 # APKs de salida sueltos
 *.apk

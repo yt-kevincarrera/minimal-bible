@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/backup.dart';
+import '../data/bible_editions.dart';
 import '../data/bible_repository.dart';
 import '../data/books.dart';
 import '../data/database.dart';
@@ -19,9 +20,21 @@ final databaseProvider = FutureProvider<BibleDatabase>((ref) async {
   return db;
 });
 
+final bibleLibraryRevisionProvider = StateProvider<int>((_) => 0);
+
+final activeEditionProvider = FutureProvider<BibleEdition?>((ref) async {
+  ref.watch(bibleLibraryRevisionProvider);
+  final db = await ref.watch(databaseProvider.future);
+  return BibleEditionStore(db.db).active();
+});
+
 final repositoryProvider = FutureProvider<BibleRepository>((ref) async {
   final db = await ref.watch(databaseProvider.future);
-  return BibleRepository(db.db);
+  final active = await ref.watch(activeEditionProvider.future);
+  return BibleRepository(
+    db.db,
+    editionId: active?.id == BibleEdition.bundledId ? null : active?.id,
+  );
 });
 
 final backupServiceProvider = FutureProvider<BackupService>((ref) async {
@@ -72,7 +85,9 @@ final searchQueryProvider = StateProvider<String>((ref) => '');
 /// Alcance de la búsqueda: toda la Biblia, solo Antiguo o solo Nuevo.
 enum SearchScope { all, oldT, newT }
 
-final searchScopeProvider = StateProvider<SearchScope>((ref) => SearchScope.all);
+final searchScopeProvider = StateProvider<SearchScope>(
+  (ref) => SearchScope.all,
+);
 
 /// Si true, busca la frase exacta en vez de todas las palabras sueltas.
 final searchPhraseProvider = StateProvider<bool>((ref) => false);
@@ -446,15 +461,9 @@ class ReaderLayout {
   final bool justify; // texto justificado
   final bool versePerLine; // un versículo por línea
 
-  const ReaderLayout({
-    this.justify = true,
-    this.versePerLine = true,
-  });
+  const ReaderLayout({this.justify = true, this.versePerLine = true});
 
-  ReaderLayout copyWith({
-    bool? justify,
-    bool? versePerLine,
-  }) => ReaderLayout(
+  ReaderLayout copyWith({bool? justify, bool? versePerLine}) => ReaderLayout(
     justify: justify ?? this.justify,
     versePerLine: versePerLine ?? this.versePerLine,
   );

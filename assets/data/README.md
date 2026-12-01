@@ -1,12 +1,15 @@
 # Datos de la app (cómo dejarla funcionando)
 
-La app necesita dos archivos en esta carpeta que **no están en el repositorio**
-por derechos de autor. Aquí tienes la forma fácil y la manual.
+La distribución carga Reina-Valera 1960 desde esta carpeta. Para desarrollar
+puedes usar una edición de prueba. Los textos quedan fuera del repositorio.
+Para ofrecer versiones descargables,
+consulta la [guía de publicación](../../docs/downloads.md).
 
 | Archivo | ¿Obligatorio? | Qué es |
 |---|---|---|
-| `rv1960.json` | Sí | El texto bíblico |
+| `rv1960.json` | Sí para distribuir | El texto bíblico preinstalado |
 | `headings.json` | No (opcional) | Títulos de sección (perícopas) |
+| `edition.json` | Sí para distribuir | Nombre, crédito y huella de la edición preinstalada |
 
 ---
 
@@ -58,7 +61,8 @@ es el id **1–66** de `books.dart`:
 { "1": { "1": { "1": "La creación" } } }
 ```
 
-> Sin `rv1960.json` la app compila y abre, pero no mostrará texto.
+> Para la distribución, prepara Reina-Valera 1960 con
+> `tools/prepare_bible_catalog.py --bundle reina-valera-1960`.
 
 ---
 

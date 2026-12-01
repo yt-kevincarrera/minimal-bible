@@ -97,8 +97,10 @@ class TtsController extends Notifier<TtsState> {
   // Para reanudar a mitad de versículo. El motor solo puede empezar una
   // locución desde el principio del texto que se le pasa, así que al pausar
   // recordamos por dónde iba y al reanudar hablamos solo el resto.
-  int _spokenBase = 0; // offset (en el texto del versículo) donde empezó la locución actual
-  int _lastWordStart = 0; // inicio de la palabra en curso, relativo a la locución
+  int _spokenBase =
+      0; // offset (en el texto del versículo) donde empezó la locución actual
+  int _lastWordStart =
+      0; // inicio de la palabra en curso, relativo a la locución
   int _pausedChar = 0; // offset absoluto donde se pausó
 
   bool _mediaWired = false;
@@ -124,9 +126,11 @@ class TtsController extends Notifier<TtsState> {
         .map((b) => b.name)
         .firstOrNull;
     final title = name != null ? '$name ${s.chapter}' : 'La Biblia';
-    final subtitle = s.total > 0
-        ? 'Versículo ${s.index + 1} de ${s.total}'
-        : 'Reina-Valera 1960';
+    final edition = ref.read(activeEditionProvider).valueOrNull;
+    final subtitle = [
+      if (edition != null) edition.name,
+      if (s.total > 0) 'Versículo ${s.index + 1} de ${s.total}',
+    ].join(' · ');
     handler.publish(
       active: true,
       playing: s.status == TtsStatus.playing,

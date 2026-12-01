@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../data/app_update.dart';
 import '../state/providers.dart';
 import '../theme.dart';
+import 'app_updates_screen.dart';
 import 'color_picker_sheet.dart';
 
 void showSettingsSheet(BuildContext context) {
@@ -178,6 +180,22 @@ class _SettingsSheet extends ConsumerWidget {
                 ),
                 onTap: () => _wipe(context, ref),
               ),
+              if (supportsAppUpdates)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: AppUpdateBadge(
+                    child: Icon(
+                      Icons.system_update_outlined,
+                      color: colors.ink,
+                    ),
+                  ),
+                  title: const Text('Actualizaciones'),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const AppUpdatesScreen(),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

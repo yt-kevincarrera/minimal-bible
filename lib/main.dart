@@ -9,6 +9,7 @@ import 'state/providers.dart';
 import 'state/tts_audio_handler.dart';
 import 'state/tts_controller.dart';
 import 'theme.dart';
+import 'widgets/app_updates_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -76,9 +77,14 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> {
+  late final AppLifecycleListener _lifecycle;
+
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () => ref.invalidate(appUpdateOfferProvider),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(themeModeProvider.notifier).load();
       ref.read(readingProgressProvider.notifier).load();
@@ -93,6 +99,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       ref.read(recentSearchesProvider.notifier).load();
       ref.read(customHighlightsProvider.notifier).load();
     });
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
   }
 
   @override
@@ -124,16 +136,6 @@ class _BootScreen extends StatelessWidget {
                 fontSize: 36,
                 fontWeight: FontWeight.w500,
                 color: colors.ink,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Reina-Valera 1960',
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 12,
-                letterSpacing: 1.5,
-                color: colors.inkSoft,
               ),
             ),
             const SizedBox(height: 32),

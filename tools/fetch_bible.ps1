@@ -66,4 +66,16 @@ foreach ($b in $books) {
 $json = $result | ConvertTo-Json -Depth 8 -Compress
 $path = (Resolve-Path .).Path + "\assets\data\rv1960.json"
 [System.IO.File]::WriteAllText($path, $json, (New-Object System.Text.UTF8Encoding($false)))
+$editionName = switch ($translation) {
+  'spa_rvg' { 'Reina-Valera Gómez' }
+  'spa_r09' { 'Reina-Valera 1909' }
+  default { "Biblia de desarrollo ($translation)" }
+}
+$metadata = @{
+  id = 'dev-import'
+  name = $editionName
+  credit = ''
+  sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+} | ConvertTo-Json -Compress
+[System.IO.File]::WriteAllText((Join-Path (Split-Path $path) 'edition.json'), $metadata, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "WROTE $path  ($total versículos, traducción: $translation)"

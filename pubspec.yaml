@@ -1,7 +1,7 @@
 name: minimal_bible
 description: "A minimal, beautiful, offline Bible app"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.11.5
@@ -28,6 +28,8 @@ dependencies:
   flutter_tts: ^4.0.2 # lectura en voz alta con el motor TTS del sistema
   audio_service: ^0.18.19
   audio_session: ^0.2.4
+  crypto: ^3.0.7
+  http: ^1.6.0
 
 dev_dependencies:
   flutter_test:
@@ -46,9 +48,7 @@ flutter_launcher_icons:
 flutter:
   uses-material-design: true
   assets:
-    - assets/data/rv1960.json
-    - assets/data/headings.json
-    - assets/data/topics.json
+    - assets/data/
   # Fuentes empaquetadas (offline, sin descarga en tiempo de ejecución).
   # Son variables (eje wght), así que un solo archivo cubre todos los pesos.
   fonts:

@@ -7,21 +7,42 @@ final _reSpaces = RegExp(r'\s+');
 final _reNotLetterOrDigit = RegExp(r'[^\p{L}\p{N}]', unicode: true);
 
 class BibleRepository {
-  BibleRepository(this._db);
+  BibleRepository(this._db, {this.editionId});
   final Database _db;
+  final String? editionId;
 
   Future<List<Book>> allBooks() async {
-    final rows = await _db.query('books', orderBy: 'id ASC');
+    final rows = await _books();
     return rows.map(Book.fromRow).toList(growable: false);
   }
 
   Future<Book> book(int bookId) async {
-    final rows = await _db.query('books', where: 'id = ?', whereArgs: [bookId]);
+    final rows = await _books(bookId);
     return Book.fromRow(rows.first);
+  }
+
+  Future<List<Map<String, Object?>>> _books([int? bookId]) {
+    final filter = bookId == null ? '' : 'WHERE b.id = ?';
+    final legacyFilter = bookId == null ? 'WHERE b.chapter_count > 0' : filter;
+    final args = [?bookId];
+    return editionId == null
+        ? _db.rawQuery(
+            'SELECT b.* FROM books b $legacyFilter ORDER BY b.id',
+            args,
+          )
+        : _db.rawQuery(
+            '''
+          SELECT b.id, b.name, b.abbr, b.testament, e.chapter_count
+          FROM books b JOIN edition_books e ON e.book_id = b.id AND e.edition_id = ?
+          $filter ORDER BY b.id
+        ''',
+            [editionId, ...args],
+          );
   }
 
   /// Títulos de sección por capítulo: verso -> título que lo introduce.
   Future<Map<int, String>> headingsFor(int bookId, int chapter) async {
+    if (editionId != null) return const {};
     final rows = await _db.query(
       'headings',
       columns: ['verse', 'title'],
@@ -32,14 +53,23 @@ class BibleRepository {
   }
 
   Future<List<Verse>> chapter(int bookId, int chapter) async {
-    final rows = await _db.query(
-      'verses',
-      where: 'book_id = ? AND chapter = ?',
-      whereArgs: [bookId, chapter],
-      orderBy: 'verse ASC',
+    final rows = await _db.rawQuery(
+      '''
+      SELECT v.id, v.book_id, v.chapter, v.verse, t.text
+      FROM verse_references v $_textJoin
+      WHERE v.book_id = ? AND v.chapter = ? ORDER BY v.verse
+      ''',
+      [..._editionArgs, bookId, chapter],
     );
     return rows.map(Verse.fromRow).toList(growable: false);
   }
+
+  List<String> get _editionArgs => [?editionId];
+
+  String get _textJoin => editionId == null
+      ? 'JOIN verses t ON t.book_id = v.book_id AND t.chapter = v.chapter AND t.verse = v.verse'
+      : 'JOIN edition_verses t ON t.reference_id = v.id '
+            'AND t.book_id = v.book_id AND t.edition_id = ?';
 
   /// Búsqueda de texto completo. Filtros opcionales:
   /// - [testament]: 'OT' / 'NT' para acotar al Antiguo o Nuevo Testamento.
@@ -55,7 +85,14 @@ class BibleRepository {
     if (cleaned.isEmpty) return const [];
     final ftsQuery = phrase ? _toFtsPhrase(cleaned) : _toFtsQuery(cleaned);
 
-    final args = <Object?>[ftsQuery];
+    final selectedEdition = editionId;
+    final fts = selectedEdition == null ? 'verses_fts' : 'edition_fts';
+    final textJoin = selectedEdition == null
+        ? 'JOIN verses t ON t.id = $fts.rowid JOIN verse_references v '
+              'ON v.book_id = t.book_id AND v.chapter = t.chapter AND v.verse = t.verse'
+        : 'JOIN edition_verses t ON t.id = $fts.rowid '
+              'AND t.edition_id = ? JOIN verse_references v ON v.id = t.reference_id';
+    final args = <Object?>[..._editionArgs, ftsQuery];
     var testamentFilter = '';
     if (testament != null) {
       testamentFilter = 'AND b.testament = ?';
@@ -63,20 +100,17 @@ class BibleRepository {
     }
     args.add(limit);
 
-    final rows = await _db.rawQuery(
-      '''
-      SELECT v.book_id, v.chapter, v.verse, v.text,
+    final rows = await _db.rawQuery('''
+      SELECT v.book_id, v.chapter, v.verse, t.text,
              b.name AS book_name, b.abbr AS book_abbr,
-             snippet(verses_fts, 0, '<b>', '</b>', '…', 12) AS snippet
-      FROM verses_fts
-      JOIN verses v ON v.id = verses_fts.rowid
+             snippet($fts, 0, '<b>', '</b>', '…', 12) AS snippet
+      FROM $fts
+      $textJoin
       JOIN books  b ON b.id = v.book_id
-      WHERE verses_fts MATCH ? $testamentFilter
+      WHERE $fts MATCH ? $testamentFilter
       ORDER BY v.book_id, v.chapter, v.verse
       LIMIT ?
-    ''',
-      args,
-    );
+    ''', args);
 
     return rows
         .map(
@@ -121,11 +155,11 @@ class BibleRepository {
       refs.length,
       '(v.book_id = ? AND v.chapter = ? AND v.verse = ?)',
     ).join(' OR ');
-    final args = <Object?>[for (final r in refs) ...r];
+    final args = <Object?>[..._editionArgs, for (final r in refs) ...r];
     final rows = await _db.rawQuery('''
-      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse, v.text,
+      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse, t.text,
              b.name AS book_name, b.abbr AS book_abbr, 0 AS added_at
-      FROM verses v
+      FROM verse_references v $_textJoin
       JOIN books b ON b.id = v.book_id
       WHERE $clause
     ''', args);
@@ -230,7 +264,7 @@ class BibleRepository {
       SELECT cv.verse_id
       FROM collection_verses cv
       JOIN collections c ON c.id = cv.collection_id AND c.is_favorites = 1
-      JOIN verses v ON v.id = cv.verse_id
+      JOIN verse_references v ON v.id = cv.verse_id
       WHERE v.book_id = ? AND v.chapter = ?
     ''',
       [bookId, chapter],
@@ -260,15 +294,17 @@ class BibleRepository {
   Future<List<SavedVerse>> versesIn(int collectionId) async {
     final rows = await _db.rawQuery(
       '''
-      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse, v.text,
+      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse,
+             COALESCE(t.text, 'Versículo no disponible en esta versión') AS text,
              b.name AS book_name, b.abbr AS book_abbr, cv.added_at AS added_at
       FROM collection_verses cv
-      JOIN verses v ON v.id = cv.verse_id
+      JOIN verse_references v ON v.id = cv.verse_id
+      LEFT $_textJoin
       JOIN books  b ON b.id = v.book_id
       WHERE cv.collection_id = ?
       ORDER BY cv.added_at DESC, v.book_id, v.chapter, v.verse
     ''',
-      [collectionId],
+      [..._editionArgs, collectionId],
     );
     return rows.map(SavedVerse.fromRow).toList(growable: false);
   }
@@ -280,7 +316,7 @@ class BibleRepository {
       '''
       SELECT vh.verse_id, vh.color
       FROM verse_highlights vh
-      JOIN verses v ON v.id = vh.verse_id
+      JOIN verse_references v ON v.id = vh.verse_id
       WHERE v.book_id = ? AND v.chapter = ?
     ''',
       [bookId, chapter],
@@ -354,15 +390,17 @@ class BibleRepository {
   Future<List<SavedVerse>> versesByColor(int color) async {
     final rows = await _db.rawQuery(
       '''
-      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse, v.text,
+      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse,
+             COALESCE(t.text, 'Versículo no disponible en esta versión') AS text,
              b.name AS book_name, b.abbr AS book_abbr, vh.added_at AS added_at
       FROM verse_highlights vh
-      JOIN verses v ON v.id = vh.verse_id
+      JOIN verse_references v ON v.id = vh.verse_id
+      LEFT $_textJoin
       JOIN books  b ON b.id = v.book_id
       WHERE vh.color = ?
       ORDER BY vh.added_at DESC, v.book_id, v.chapter, v.verse
     ''',
-      [color],
+      [..._editionArgs, color],
     );
     return rows.map(SavedVerse.fromRow).toList(growable: false);
   }

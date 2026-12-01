@@ -5,6 +5,8 @@ import '../data/books.dart';
 import '../data/models.dart';
 import '../state/providers.dart';
 import '../theme.dart';
+import '../widgets/app_updates_screen.dart';
+import '../widgets/bible_versions_sheet.dart';
 import '../widgets/settings_sheet.dart';
 import 'chapters_screen.dart';
 import 'collections_screen.dart';
@@ -18,6 +20,7 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final booksAsync = ref.watch(booksProvider);
+    final active = ref.watch(activeEditionProvider).valueOrNull;
     final theme = Theme.of(context);
     final colors = context.appColors;
 
@@ -33,32 +36,21 @@ class HomeScreen extends ConsumerWidget {
           initialIndex: ref.read(tabIndexProvider).clamp(0, 1),
           child: Scaffold(
             appBar: AppBar(
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'La Biblia',
-                    style: theme.textTheme.displayMedium?.copyWith(
-                      fontSize: 24,
-                    ),
-                  ),
-                  Text(
-                    'Reina-Valera 1960',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: colors.inkSoft,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                ],
+              title: Text(
+                'La Biblia',
+                style: theme.textTheme.displayMedium?.copyWith(fontSize: 24),
               ),
               actions: [
                 IconButton(
                   icon: const Icon(Icons.search),
                   tooltip: 'Buscar',
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SearchScreen()),
-                  ),
+                  onPressed: active == null
+                      ? null
+                      : () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const SearchScreen(),
+                          ),
+                        ),
                 ),
                 IconButton(
                   icon: const Icon(Icons.bookmarks_outlined),
@@ -77,38 +69,55 @@ class HomeScreen extends ConsumerWidget {
                   ).push(MaterialPageRoute(builder: (_) => const InfoScreen())),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.tune),
+                  icon: const AppUpdateBadge(child: Icon(Icons.tune)),
                   tooltip: 'Ajustes y color',
                   onPressed: () => showSettingsSheet(context),
                 ),
                 const SizedBox(width: 4),
               ],
-              bottom: TabBar(
-                labelColor: colors.accent,
-                unselectedLabelColor: colors.inkSoft,
-                indicatorColor: colors.accent,
-                indicatorSize: TabBarIndicatorSize.label,
-                indicatorWeight: 2.5,
-                labelStyle: theme.textTheme.labelLarge,
-                unselectedLabelStyle: theme.textTheme.labelLarge,
-                onTap: (i) => ref.read(tabIndexProvider.notifier).set(i),
-                tabs: const [
-                  Tab(text: 'Antiguo Testamento'),
-                  Tab(text: 'Nuevo Testamento'),
-                ],
-              ),
             ),
             body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const _ContinueReadingCard(),
-                Expanded(
-                  child: TabBarView(
-                    children: [
-                      _BookList(books: ot),
-                      _BookList(books: nt),
-                    ],
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: BibleVersionButton(),
                   ),
                 ),
+                if (active == null)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 18, 16, 12),
+                    child: Text(
+                      'El texto preinstalado no está disponible en esta compilación.',
+                    ),
+                  )
+                else ...[
+                  TabBar(
+                    labelColor: colors.accent,
+                    unselectedLabelColor: colors.inkSoft,
+                    indicatorColor: colors.accent,
+                    indicatorSize: TabBarIndicatorSize.label,
+                    indicatorWeight: 2.5,
+                    labelStyle: theme.textTheme.labelLarge,
+                    unselectedLabelStyle: theme.textTheme.labelLarge,
+                    onTap: (i) => ref.read(tabIndexProvider.notifier).set(i),
+                    tabs: const [
+                      Tab(text: 'Antiguo Testamento'),
+                      Tab(text: 'Nuevo Testamento'),
+                    ],
+                  ),
+                  const _ContinueReadingCard(),
+                  Expanded(
+                    child: TabBarView(
+                      children: [
+                        _BookList(books: ot),
+                        _BookList(books: nt),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

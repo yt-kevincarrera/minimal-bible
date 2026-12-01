@@ -368,11 +368,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   }
 
   String _buildSelectionText() {
-    final verses =
-        ref
-            .read(chapterProvider(ChapterRef(widget.bookId, widget.chapter)))
-            .valueOrNull ??
-        const <Verse>[];
+    final chapter = ref.read(
+      chapterProvider(ChapterRef(widget.bookId, widget.chapter)),
+    );
+    if (chapter.isLoading) return '';
+    final verses = chapter.valueOrNull ?? const <Verse>[];
     final book = ref.read(bookProvider(widget.bookId)).valueOrNull;
     final selected = verses.where((v) => _selectedIds.contains(v.id)).toList()
       ..sort((a, b) => a.verse.compareTo(b.verse));
@@ -383,7 +383,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         : '${book.name} ${widget.chapter}:${nums.first}-${nums.last}';
     // Incluye el número de cada versículo en el texto.
     final body = selected.map((v) => '${v.verse} ${v.text}').join('\n');
-    return '$body\n— $ref0 (RV1960)';
+    final edition = ref.read(activeEditionProvider).valueOrNull;
+    return [
+      body,
+      '— $ref0${edition == null ? '' : ' (${edition.name})'}',
+      if (edition != null && edition.credit.isNotEmpty) edition.credit,
+    ].join('\n');
   }
 
   Future<void> _copySelection() async {
@@ -516,6 +521,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final edition = ref.watch(activeEditionProvider).valueOrNull;
     final chapterAsync = ref.watch(
       chapterProvider(ChapterRef(widget.bookId, widget.chapter)),
     );
@@ -605,6 +611,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                 ),
               )
             : AppBar(
+                toolbarHeight: edition == null ? null : 68,
                 title: bookAsync.maybeWhen(
                   data: (b) => InkWell(
                     borderRadius: BorderRadius.circular(8),
@@ -618,14 +625,30 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Flexible(
-                            child: Text(
-                              '${b.name}  ${widget.chapter}',
-                              overflow: TextOverflow.ellipsis,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${b.name}  ${widget.chapter}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (edition != null)
+                                  Text(
+                                    edition.name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.labelSmall,
+                                  ),
+                              ],
                             ),
                           ),
                           const SizedBox(width: 4),
                           Icon(
-                            Icons.expand_more,
+                            Icons.grid_view_outlined,
                             size: 18,
                             color: colors.inkSoft,
                           ),
@@ -647,7 +670,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                       if (ttsHere) {
                         _ttsCtrl.stop();
                       } else {
-                        final verses = chapterAsync.valueOrNull;
+                        final verses = chapterAsync.isLoading
+                            ? null
+                            : chapterAsync.valueOrNull;
                         if (verses != null) _startTts(verses);
                       }
                     },
@@ -661,9 +686,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                 ],
               ),
         body: chapterAsync.when(
+          skipLoadingOnReload: false,
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => Center(child: Text('Error: $e')),
           data: (verses) {
+            if (verses.isEmpty) {
+              return const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Este capítulo no está disponible en la versión activa.',
+                  ),
+                ),
+              );
+            }
             for (final v in verses) {
               _verseKeys.putIfAbsent(v.verse, () => GlobalKey());
             }
@@ -706,20 +742,39 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                                     24,
                                     40,
                                   ),
-                                  child: _ChapterText(
-                                    book: bookAsync.asData?.value,
-                                    verses: verses,
-                                    headings: headings,
-                                    highlights: highlights,
-                                    verseKeys: _verseKeys,
-                                    gestures: _gestures,
-                                    selectedIds: _selectedIds,
-                                    selectionMode: _selectionMode,
-                                    highlightVerse: _activeHighlight,
-                                    speakingVerse: speakingVerse,
-                                    scale: scale,
-                                    lineHeight: lineHeight,
-                                    layout: layout,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      _ChapterText(
+                                        book: bookAsync.asData?.value,
+                                        verses: verses,
+                                        headings: headings,
+                                        highlights: highlights,
+                                        verseKeys: _verseKeys,
+                                        gestures: _gestures,
+                                        selectedIds: _selectedIds,
+                                        selectionMode: _selectionMode,
+                                        highlightVerse: _activeHighlight,
+                                        speakingVerse: speakingVerse,
+                                        scale: scale,
+                                        lineHeight: lineHeight,
+                                        layout: layout,
+                                      ),
+                                      if (edition != null &&
+                                          edition.credit.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 20,
+                                          ),
+                                          child: Text(
+                                            edition.credit,
+                                            style: Theme.of(
+                                              context,
+                                            ).textTheme.bodySmall,
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -1500,10 +1555,7 @@ class _ReadingOptionsSheet extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Opciones de lectura',
-              style: theme.textTheme.titleMedium,
-            ),
+            Text('Opciones de lectura', style: theme.textTheme.titleMedium),
             const SizedBox(height: 18),
             Text(
               'TAMAÑO DE LETRA',
@@ -1606,10 +1658,7 @@ class _ReadingOptionsSheet extends ConsumerWidget {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              secondary: Icon(
-                Icons.format_line_spacing,
-                color: colors.inkSoft,
-              ),
+              secondary: Icon(Icons.format_line_spacing, color: colors.inkSoft),
               title: const Text('Un versículo por línea'),
               subtitle: Text(
                 'Cada versículo en su propia línea, más separados',

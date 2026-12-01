@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -31,11 +33,25 @@ android {
         versionName = flutter.versionName
     }
 
+    val signingProperties = System.getenv("BIBLE_SIGNING_PROPERTIES")?.let { relative ->
+        val config = file(relative)
+        Properties().apply {
+            config.inputStream().use { load(it) }
+            setProperty("storeFile", config.parentFile.resolve(getProperty("storeFile")).path)
+        }
+    }
+    if (signingProperties != null) {
+        signingConfigs.create("published") {
+            storeFile = file(signingProperties.getProperty("storeFile"))
+            storePassword = signingProperties.getProperty("storePassword")
+            keyAlias = signingProperties.getProperty("keyAlias")
+            keyPassword = signingProperties.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (signingProperties == null) "debug" else "published")
         }
     }
 
@@ -47,7 +63,7 @@ android {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
             val abi = output.getFilter(com.android.build.OutputFile.ABI)
             val suffix = if (abi != null) "-$abi" else ""
-            output.outputFileName = "LaBiblia-RV1960-${variant.versionName}$suffix.apk"
+            output.outputFileName = "LaBiblia-${variant.versionName}$suffix.apk"
         }
     }
 }

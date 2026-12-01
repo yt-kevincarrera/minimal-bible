@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'bible_editions.dart';
+import 'books.dart';
+
 /// Exporta/importa los datos personales (playlists, favoritos, colores,
 /// progreso y ajustes) en un JSON portable. Los versículos se guardan por
 /// referencia (libro/capítulo/versículo), no por id interno, para que el
@@ -43,7 +46,7 @@ class BackupService {
         '''
         SELECT v.book_id, v.chapter, v.verse
         FROM collection_verses cv
-        JOIN verses v ON v.id = cv.verse_id
+        JOIN verse_references v ON v.id = cv.verse_id
         WHERE cv.collection_id = ?
         ORDER BY v.book_id, v.chapter, v.verse
       ''',
@@ -61,7 +64,7 @@ class BackupService {
     final highlights = await _db.rawQuery('''
       SELECT v.book_id, v.chapter, v.verse, vh.color
       FROM verse_highlights vh
-      JOIN verses v ON v.id = vh.verse_id
+      JOIN verse_references v ON v.id = vh.verse_id
     ''');
 
     final prefs = <String, dynamic>{};
@@ -94,14 +97,22 @@ class BackupService {
     final now = DateTime.now().millisecondsSinceEpoch;
 
     Future<int?> verseId(List ref) async {
-      final rows = await _db.query(
-        'verses',
-        columns: ['id'],
-        where: 'book_id = ? AND chapter = ? AND verse = ?',
-        whereArgs: [ref[0], ref[1], ref[2]],
-        limit: 1,
-      );
-      return rows.isEmpty ? null : rows.first['id'] as int;
+      if (ref.length < 3) return null;
+      final book = ref[0];
+      final chapter = ref[1];
+      final verse = ref[2];
+      if (book is! int ||
+          book < 1 ||
+          book > canonicalBooks.length ||
+          chapter is! int ||
+          chapter < 1 ||
+          chapter > 200 ||
+          verse is! int ||
+          verse < 1 ||
+          verse > 999) {
+        return null;
+      }
+      return BibleEditionStore(_db).ensureReference(book, chapter, verse);
     }
 
     // Colecciones

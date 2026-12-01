@@ -9,10 +9,15 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 
 import 'books.dart';
+import 'bible_editions.dart';
 import 'verse_text.dart';
 
 class BibleDatabase {
-  static const _dbVersion = 5;
+  BibleDatabase({this.databasePath});
+
+  final String? databasePath;
+
+  static const _dbVersion = 6;
   static const _dbFile = 'minimal_bible.db';
 
   late final Database _db;
@@ -32,8 +37,13 @@ class BibleDatabase {
       // empaquetamos uno que sí lo trae.
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
-      final dir = await getApplicationSupportDirectory();
-      path = p.join(dir.path, _dbFile);
+      final override = databasePath;
+      if (override != null) {
+        path = override;
+      } else {
+        final dir = await getApplicationSupportDirectory();
+        path = p.join(dir.path, _dbFile);
+      }
     }
 
     _db = await openDatabase(
@@ -54,6 +64,7 @@ class BibleDatabase {
           await _seedHeadings(db);
         }
         if (oldV < 5) await _repairVerseText(db);
+        if (oldV < 6) await BibleEditionStore.createTables(db);
       },
     );
 
@@ -113,8 +124,8 @@ class BibleDatabase {
     ''');
     await _createCollections(db);
     await _createHeadings(db);
-    await _seedHeadings(db);
     await _createHighlights(db);
+    await BibleEditionStore.createTables(db);
   }
 
   Future<void> _createHighlights(Database db) async {
@@ -148,22 +159,20 @@ class BibleDatabase {
       return; // asset opcional; si no está, simplemente no hay títulos
     }
     final data = json.decode(raw) as Map<String, dynamic>;
-    await db.transaction((txn) async {
-      final batch = txn.batch();
-      data.forEach((bookId, chapters) {
-        (chapters as Map).forEach((chap, verses) {
-          (verses as Map).forEach((verse, title) {
-            batch.insert('headings', {
-              'book_id': int.parse(bookId),
-              'chapter': int.parse(chap as String),
-              'verse': int.parse(verse as String),
-              'title': title as String,
-            }, conflictAlgorithm: ConflictAlgorithm.replace);
-          });
+    final batch = db.batch();
+    data.forEach((bookId, chapters) {
+      (chapters as Map).forEach((chap, verses) {
+        (verses as Map).forEach((verse, title) {
+          batch.insert('headings', {
+            'book_id': int.parse(bookId),
+            'chapter': int.parse(chap as String),
+            'verse': int.parse(verse as String),
+            'title': title as String,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
         });
       });
-      await batch.commit(noResult: true);
     });
+    await batch.commit(noResult: true);
   }
 
   Future<void> _createCollections(Database db) async {
@@ -198,12 +207,21 @@ class BibleDatabase {
   }
 
   Future<void> _seedFromAsset(Database db) async {
-    final raw = await rootBundle.loadString('assets/data/rv1960.json');
+    final String raw;
+    try {
+      raw = await rootBundle.loadString('assets/data/rv1960.json');
+    } on FlutterError {
+      return;
+    }
     // Decodificar los ~5 MB del texto bíblico bloquea el hilo de UI varios
     // segundos (la primera vez que se abre la app): se hace en otro isolate
     // para que la pantalla de carga siga animándose. En web `compute` corre en
     // el mismo isolate, así que allí se comporta como antes.
-    final data = await compute(_decodeBible, raw);
+    final edition = await loadBundledEdition(raw);
+    final data = await compute(_decodeBible, (
+      raw,
+      edition == BibleEdition.bundled,
+    ));
 
     await db.transaction((txn) async {
       final batch = txn.batch();
@@ -218,13 +236,12 @@ class BibleDatabase {
         }
         final chapters = raw.cast<String, dynamic>();
         final chapterCount = chapters.length;
-        batch.insert('books', {
-          'id': book.id,
-          'name': book.name,
-          'abbr': book.abbr,
-          'testament': book.testament,
-          'chapter_count': chapterCount,
-        });
+        batch.update(
+          'books',
+          {'chapter_count': chapterCount},
+          where: 'id = ?',
+          whereArgs: [book.id],
+        );
 
         final chapterNumbers =
             chapters.keys.map(int.tryParse).whereType<int>().toList()..sort();
@@ -246,6 +263,8 @@ class BibleDatabase {
       }
 
       await batch.commit(noResult: true);
+      await BibleEditionStore(txn).registerBundledReferences();
+      await BibleEditionStore(txn).saveEdition(edition);
     });
   }
 
@@ -259,21 +278,19 @@ class BibleDatabase {
     final fixed = await compute(_normalizeAll, [
       for (final r in rows) r['text'] as String,
     ]);
-    await db.transaction((txn) async {
-      final batch = txn.batch();
-      for (var i = 0; i < ids.length; i++) {
-        if (fixed[i] == rows[i]['text']) continue;
-        batch.update(
-          'verses',
-          {'text': fixed[i]},
-          where: 'id = ?',
-          whereArgs: [ids[i]],
-        );
-      }
-      await batch.commit(noResult: true);
-      // verses_fts es de contenido externo y solo tiene trigger de INSERT.
-      await txn.execute("INSERT INTO verses_fts(verses_fts) VALUES('rebuild')");
-    });
+    final batch = db.batch();
+    for (var i = 0; i < ids.length; i++) {
+      if (fixed[i] == rows[i]['text']) continue;
+      batch.update(
+        'verses',
+        {'text': fixed[i]},
+        where: 'id = ?',
+        whereArgs: [ids[i]],
+      );
+    }
+    // onUpgrade owns the transaction.
+    batch.execute("INSERT INTO verses_fts(verses_fts) VALUES('rebuild')");
+    await batch.commit(noResult: true);
   }
 
   Future<void> close() async => _db.close();
@@ -281,8 +298,10 @@ class BibleDatabase {
 
 /// Decodifica rv1960.json y normaliza el texto de cada versículo. Corre en
 /// otro isolate (ver [BibleDatabase._seedFromAsset]).
-Map<String, dynamic> _decodeBible(String raw) {
+Map<String, dynamic> _decodeBible((String raw, bool normalize) input) {
+  final (raw, normalize) = input;
   final data = json.decode(raw) as Map<String, dynamic>;
+  if (!normalize) return data;
   final verseMaps = [
     for (final book in data.values)
       if (book is Map)
