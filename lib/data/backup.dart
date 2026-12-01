@@ -16,6 +16,7 @@ class BackupService {
   final SharedPreferences _prefs;
 
   static const _prefKeys = [
+    'tv_resume_verses',
     'theme_mode',
     'accent_index',
     'custom_highlights',

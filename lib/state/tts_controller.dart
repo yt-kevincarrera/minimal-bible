@@ -58,6 +58,7 @@ class TtsState {
   final int? verse;
   final int index;
   final int total;
+  final String? error;
 
   const TtsState({
     this.status = TtsStatus.idle,
@@ -66,6 +67,7 @@ class TtsState {
     this.verse,
     this.index = 0,
     this.total = 0,
+    this.error,
   });
 
   bool get isActive => status != TtsStatus.idle;
@@ -104,6 +106,7 @@ class TtsController extends Notifier<TtsState> {
   int _pausedChar = 0; // offset absoluto donde se pausó
 
   bool _mediaWired = false;
+  int _generation = 0;
 
   @override
   TtsState build() {
@@ -200,6 +203,15 @@ class TtsController extends Notifier<TtsState> {
 
   double _engineRate(double appRate) => (appRate * 0.5).clamp(0.0, 1.0);
 
+  /// TV performs native readiness checks before selecting a downloaded voice.
+  /// The mobile startup and its voice selection remain unchanged.
+  Future<void> prepareTvVoice(String engine, String name, String locale) async {
+    await _ensure();
+    await _tts!.setEngine(engine);
+    await _tts!.setVoice({'name': name, 'locale': locale});
+    await _tts!.setSpeechRate(_engineRate(ref.read(ttsRateProvider)));
+  }
+
   static const _platform = MethodChannel('minimal_bible/tts');
 
   /// En Android podemos llevar al usuario a instalar la voz del sistema.
@@ -271,7 +283,8 @@ class TtsController extends Notifier<TtsState> {
       index: _index,
     );
     try {
-      await tts.speak(full.substring(_spokenBase));
+      final result = await tts.speak(full.substring(_spokenBase));
+      if (result == 0 || result == false) _onError();
     } catch (_) {
       _onError();
     }
@@ -297,7 +310,10 @@ class TtsController extends Notifier<TtsState> {
 
   void _onError() {
     _resetPos();
-    state = const TtsState();
+    state = const TtsState(
+      error:
+          'No se pudo reproducir la voz. Revisa el motor y los datos del idioma.',
+    );
   }
 
   void _resetPos() {
@@ -327,7 +343,9 @@ class TtsController extends Notifier<TtsState> {
   /// Continúa leyendo el capítulo siguiente sin intervención. Al llegar al
   /// final de la Biblia, se detiene.
   Future<void> _advanceChapter() async {
+    final generation = _generation;
     await _tts?.stop();
+    if (generation != _generation || !state.isActive) return;
     final books = ref.read(booksProvider).valueOrNull;
     final bookId = state.bookId;
     final chapter = state.chapter;
@@ -346,9 +364,11 @@ class TtsController extends Notifier<TtsState> {
         chapterProvider(ChapterRef(target.$1, target.$2)).future,
       );
     } catch (_) {
+      if (generation != _generation) return;
       await stop();
       return;
     }
+    if (generation != _generation || !state.isActive) return;
     if (verses.isEmpty) {
       await stop();
       return;
@@ -391,6 +411,7 @@ class TtsController extends Notifier<TtsState> {
   }
 
   Future<void> stop() async {
+    _generation++;
     _resetPos();
     state = const TtsState();
     await _tts?.stop();

@@ -8,7 +8,8 @@ import '../state/providers.dart';
 import '../theme.dart';
 
 class InfoScreen extends ConsumerWidget {
-  const InfoScreen({super.key});
+  const InfoScreen({super.key, this.scrollController});
+  final ScrollController? scrollController;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -96,6 +97,7 @@ class InfoScreen extends ConsumerWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
               child: ListView(
+                controller: scrollController,
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
                 children: [
                   Wrap(

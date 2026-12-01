@@ -44,8 +44,11 @@ class BibleVersionButton extends ConsumerWidget {
   }
 }
 
-Future<void> showBibleVersions(BuildContext context) {
-  if (MediaQuery.sizeOf(context).width >= 900) {
+Future<void> showBibleVersions(
+  BuildContext context, {
+  bool fullscreen = false,
+}) {
+  if (fullscreen || MediaQuery.sizeOf(context).width >= 900) {
     return Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => const Scaffold(body: _BibleVersions()),

@@ -1,13 +1,18 @@
 package dev.kevin.minimal_bible
 
 import android.Manifest
-
+import android.app.UiModeManager
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.view.KeyEvent
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -21,9 +26,69 @@ import java.util.zip.ZipFile
 // funcionen aunque la app se relance desde la notificación.
 class MainActivity : AudioServiceActivity() {
     private val channel = "minimal_bible/tts"
+    private var tvChannel: MethodChannel? = null
+    private var documentResult: MethodChannel.Result? = null
+    private var exportContent: String? = null
+
+    private fun isTelevision(): Boolean =
+        (getSystemService(UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature("android.hardware.type.television")
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val command = when (event.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "toggle"
+            KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
+            KeyEvent.KEYCODE_MEDIA_STOP -> "stop"
+            KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "previous"
+            else -> null
+        }
+        if (isTelevision() && command != null && tvChannel != null) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                tvChannel?.invokeMethod("mediaKey", command)
+            }
+            return true // Foreground TV handles it once; background uses audio_service.
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        tvChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "minimal_bible/tv")
+        tvChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isTelevision" -> result.success(isTelevision())
+                "voiceStatus" -> voiceStatus(result)
+                "exportBackup", "importBackup" -> {
+                    if (documentResult != null) {
+                        result.error("busy", "A file operation is already open", null)
+                    } else {
+                        val exporting = call.method == "exportBackup"
+                        val intent = Intent(if (exporting) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+                        if (exporting) intent.putExtra(Intent.EXTRA_TITLE, "LaBiblia-respaldo.json")
+                        documentResult = result
+                        exportContent = if (exporting) call.arguments as? String else null
+                        try { startActivityForResult(intent, if (exporting) 50441 else 50442) }
+                        catch (_: Exception) { documentResult = null; exportContent = null; result.error("no_picker", "No file picker available", null) }
+                    }
+                }
+                "openVoiceSetup" -> {
+                    val intents = listOf(
+                        Intent("android.speech.tts.engine.INSTALL_TTS_DATA"),
+                        Intent("com.android.settings.TTS_SETTINGS"),
+                        Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=com.google.android.tts")),
+                    )
+                    var opened = false
+                    for (intent in intents) {
+                        try { startActivity(intent); opened = true; break } catch (_: Exception) { }
+                    }
+                    result.success(opened)
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -175,6 +240,70 @@ class MainActivity : AudioServiceActivity() {
     private fun signatures(info: PackageInfo) =
         (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.signingInfo?.apkContentsSigners
         else info.signatures)?.toSet().orEmpty()
+
+    @Deprecated("Platform activity result bridge")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 50441 && requestCode != 50442) return
+        val result = documentResult ?: return
+        val content = exportContent
+        documentResult = null; exportContent = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) { result.success(null); return }
+        try {
+            if (requestCode == 50441) {
+                val stream = contentResolver.openOutputStream(uri, "wt") ?: error("Destination unavailable")
+                stream.bufferedWriter(Charsets.UTF_8).use { it.write(content ?: error("Missing backup")) }
+                result.success(true)
+            } else {
+                val stream = contentResolver.openInputStream(uri) ?: error("File unavailable")
+                val bytes = java.io.ByteArrayOutputStream()
+                stream.use { input ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (bytes.size() + count > 5 * 1024 * 1024) error("Backup exceeds size limit")
+                        bytes.write(buffer, 0, count)
+                    }
+                }
+                result.success(bytes.toString("UTF-8"))
+            }
+        } catch (_: Exception) { result.error("file_error", "Could not read or write backup", null) }
+    }
+
+    private fun voiceStatus(result: MethodChannel.Result) {
+        val engines = packageManager.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
+        if (engines.isEmpty()) {
+            result.success(mapOf("status" to "missing_engine"))
+            return
+        }
+        val handler = Handler(Looper.getMainLooper())
+        var completed = false
+        var tts: TextToSpeech? = null
+        fun finish(value: Map<String, Any>) {
+            if (completed) return
+            completed = true
+            tts?.shutdown()
+            result.success(value)
+        }
+        val preferred = Settings.Secure.getString(contentResolver, "tts_default_synth")
+        val engine = engines.firstOrNull { it.serviceInfo.packageName == preferred }?.serviceInfo?.packageName
+            ?: engines.first().serviceInfo.packageName
+        tts = TextToSpeech(this, { status -> handler.post {
+            if (completed) return@post
+            if (status != TextToSpeech.SUCCESS) {
+                finish(mapOf("status" to "error")); return@post
+            }
+            val spanish = tts?.voices.orEmpty().filter { it.locale.language == "es" }
+            val local = spanish.firstOrNull { !it.isNetworkConnectionRequired &&
+                !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+            if (local != null) finish(mapOf("status" to "ready", "engine" to engine,
+                "name" to local.name, "locale" to local.locale.toLanguageTag()))
+            else finish(mapOf("status" to if (spanish.isEmpty()) "missing_voice" else "network_voice"))
+        } }, engine)
+        handler.postDelayed({ finish(mapOf("status" to "error")) }, 10000)
+    }
 
     // Abre, en orden de preferencia: la descarga de datos de voz, la pantalla
     // de "Texto a voz", o los ajustes generales. Devuelve true si abrió algo.

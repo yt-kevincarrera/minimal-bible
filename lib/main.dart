@@ -9,10 +9,14 @@ import 'state/providers.dart';
 import 'state/tts_audio_handler.dart';
 import 'state/tts_controller.dart';
 import 'theme.dart';
+import 'tv/tv_platform.dart';
+import 'tv/tv_shell.dart';
+import 'tv/tv_widgets.dart';
 import 'widgets/app_updates_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final television = await TvPlatform.detect();
 
   // En móvil, arranca el servicio de medios para poder leer en segundo plano
   // y mostrar la notificación con controles. En web/escritorio no aplica.
@@ -37,7 +41,10 @@ Future<void> main() async {
 
   runApp(
     ProviderScope(
-      overrides: [ttsAudioHandlerProvider.overrideWithValue(handler)],
+      overrides: [
+        ttsAudioHandlerProvider.overrideWithValue(handler),
+        televisionProvider.overrideWithValue(television),
+      ],
       child: const MinimalBibleApp(),
     ),
   );
@@ -51,12 +58,19 @@ class MinimalBibleApp extends ConsumerWidget {
     final themeMode = ref.watch(themeModeProvider);
     final accent = ref.watch(accentProvider);
     final palette = accentPaletteFor(accent);
+    final television = ref.watch(televisionProvider);
     return MaterialApp(
       title: 'La Biblia',
       debugShowCheckedModeBanner: false,
-      theme: buildLightTheme(palette),
-      darkTheme: buildDarkTheme(palette),
-      themeMode: themeMode,
+      theme: television
+          ? buildTvTheme(Brightness.light, palette: palette)
+          : buildLightTheme(palette),
+      darkTheme: television
+          ? buildTvTheme(Brightness.dark, palette: palette)
+          : buildDarkTheme(palette),
+      themeMode: television && themeMode == ThemeMode.system
+          ? ThemeMode.dark
+          : themeMode,
       locale: const Locale('es'),
       supportedLocales: const [Locale('es'), Locale('en')],
       localizationsDelegates: const [
@@ -111,7 +125,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Widget build(BuildContext context) {
     final dbAsync = ref.watch(databaseProvider);
     return dbAsync.when(
-      data: (_) => const HomeScreen(),
+      data: (_) =>
+          ref.watch(televisionProvider) ? const TvShell() : const HomeScreen(),
       loading: () => const _BootScreen(),
       error: (e, st) => _ErrorScreen(message: e.toString()),
     );

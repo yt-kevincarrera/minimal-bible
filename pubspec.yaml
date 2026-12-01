@@ -1,7 +1,7 @@
 name: minimal_bible
 description: "A minimal, beautiful, offline Bible app"
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: ^3.11.5
