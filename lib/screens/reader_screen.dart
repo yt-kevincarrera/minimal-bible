@@ -69,6 +69,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   final Map<int, _VerseGestures> _gestures = {}; // verse id -> recognizers
   final Set<int> _selectedIds = {};
   bool _selectionMode = false;
+  final Map<int, int> _rangeStarts = {};
   int? _activeHighlight;
   Timer? _highlightTimer;
   bool _resumeInit = false;
@@ -217,7 +218,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   }
 
   void _jumpToVerse(int verse) {
-    final ctx = _verseKeys[verse]?.currentContext;
+    final ctx = _verseKeys[_rangeStarts[verse] ?? verse]?.currentContext;
     if (ctx == null) return;
     Scrollable.ensureVisible(
       ctx,
@@ -228,7 +229,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   }
 
   void _scrollToVerse(int verse) {
-    final ctx = _verseKeys[verse]?.currentContext;
+    final ctx = _verseKeys[_rangeStarts[verse] ?? verse]?.currentContext;
     if (ctx == null) return;
     Scrollable.ensureVisible(
       ctx,
@@ -349,7 +350,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     final repo = await ref.read(repositoryProvider.future);
     final favId = await repo.favoritesId();
     if (allFav) {
-      await repo.removeVersesFromCollection(favId, ids);
+      await repo.removeVersesFromCollection(
+        favId,
+        await repo.passageReferences(ids),
+      );
     } else {
       await repo.addVersesToCollection(favId, ids);
     }
@@ -377,12 +381,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     final selected = verses.where((v) => _selectedIds.contains(v.id)).toList()
       ..sort((a, b) => a.verse.compareTo(b.verse));
     if (selected.isEmpty || book == null) return '';
-    final nums = selected.map((v) => v.verse).toList();
+    final nums = selected.map((v) => v.verseLabel).toList();
     final ref0 = nums.length == 1
         ? '${book.name} ${widget.chapter}:${nums.first}'
-        : '${book.name} ${widget.chapter}:${nums.first}-${nums.last}';
+        : '${book.name} ${widget.chapter}:${selected.first.verse}-${selected.last.endVerse ?? selected.last.verse}';
     // Incluye el número de cada versículo en el texto.
-    final body = selected.map((v) => '${v.verse} ${v.text}').join('\n');
+    final body = selected.map((v) => '${v.verseLabel} ${v.text}').join('\n');
     final edition = ref.read(activeEditionProvider).valueOrNull;
     return [
       body,
@@ -416,7 +420,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     if (choice == null || !mounted) return;
     final repo = await ref.read(repositoryProvider.future);
     if (choice == -1) {
-      await repo.removeHighlights(ids);
+      await repo.removeHighlights(await repo.passageReferences(ids));
     } else {
       await repo.setHighlight(ids, choice);
     }
@@ -700,8 +704,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                 ),
               );
             }
+            _rangeStarts.clear();
             for (final v in verses) {
               _verseKeys.putIfAbsent(v.verse, () => GlobalKey());
+              for (var n = v.verse + 1; n <= (v.endVerse ?? v.verse); n++) {
+                _rangeStarts[n] = v.verse;
+              }
             }
             _ensureGestures(verses);
             _verseNumbers = [for (final v in verses) v.verse];
@@ -1067,8 +1075,10 @@ class _ChapterText extends StatelessWidget {
     );
 
     InlineSpan numberSpan(Verse v) {
-      Widget number = Text('${v.verse}', style: numStyle);
-      if (highlightVerse == v.verse) {
+      Widget number = Text(v.verseLabel, style: numStyle);
+      if (highlightVerse != null &&
+          highlightVerse! >= v.verse &&
+          highlightVerse! <= (v.endVerse ?? v.verse)) {
         number = DecoratedBox(
           decoration: BoxDecoration(
             color: colors.accent.withValues(alpha: 0.18),

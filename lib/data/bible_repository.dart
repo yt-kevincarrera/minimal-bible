@@ -55,13 +55,47 @@ class BibleRepository {
   Future<List<Verse>> chapter(int bookId, int chapter) async {
     final rows = await _db.rawQuery(
       '''
-      SELECT v.id, v.book_id, v.chapter, v.verse, t.text
+      SELECT v.id, v.book_id, v.chapter, v.verse, $_endVerse AS end_verse, t.text
       FROM verse_references v $_textJoin
       WHERE v.book_id = ? AND v.chapter = ? ORDER BY v.verse
       ''',
       [..._editionArgs, bookId, chapter],
     );
     return rows.map(Verse.fromRow).toList(growable: false);
+  }
+
+  String get _endVerse => editionId == null ? 'NULL' : 't.end_verse';
+
+  String get _memberJoin => editionId == null
+      ? ''
+      : '''
+    LEFT JOIN edition_range_members m ON m.member_id=v.id AND m.book_id=v.book_id
+      AND m.edition_id=?
+  ''';
+
+  String get _referenceJoin => editionId == null
+      ? _textJoin
+      : '''
+    JOIN edition_verses t ON t.edition_id=? AND t.book_id=v.book_id
+      AND t.reference_id=COALESCE(m.start_id,v.id)
+  ''';
+
+  String get _displayId =>
+      editionId == null ? 'v.id' : 'COALESCE(m.start_id,v.id)';
+  String get _startVerse => editionId == null
+      ? 'v.verse'
+      : '(SELECT verse FROM verse_references WHERE id=t.reference_id)';
+
+  Future<List<int>> passageReferences(List<int> ids) async {
+    if (editionId == null || ids.isEmpty) return ids;
+    final members = await _db.query(
+      'edition_range_members',
+      columns: ['member_id'],
+      where:
+          "edition_id=? AND start_id IN (${List.filled(ids.length, '?').join(',')})",
+      whereArgs: [editionId, ...ids],
+    );
+    return {...ids, for (final m in members) m['member_id'] as int}.toList();
   }
 
   List<String> get _editionArgs => [?editionId];
@@ -101,7 +135,7 @@ class BibleRepository {
     args.add(limit);
 
     final rows = await _db.rawQuery('''
-      SELECT v.book_id, v.chapter, v.verse, t.text,
+      SELECT v.book_id, v.chapter, v.verse, $_endVerse AS end_verse, t.text,
              b.name AS book_name, b.abbr AS book_abbr,
              snippet($fts, 0, '<b>', '</b>', '…', 12) AS snippet
       FROM $fts
@@ -120,6 +154,7 @@ class BibleRepository {
             bookAbbr: r['book_abbr'] as String,
             chapter: r['chapter'] as int,
             verse: r['verse'] as int,
+            endVerse: r['end_verse'] as int?,
             text: r['text'] as String,
             snippet: r['snippet'] as String,
           ),
@@ -155,11 +190,15 @@ class BibleRepository {
       refs.length,
       '(v.book_id = ? AND v.chapter = ? AND v.verse = ?)',
     ).join(' OR ');
-    final args = <Object?>[..._editionArgs, for (final r in refs) ...r];
+    final args = <Object?>[
+      ..._editionArgs,
+      ..._editionArgs,
+      for (final r in refs) ...r,
+    ];
     final rows = await _db.rawQuery('''
-      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse, t.text,
+      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse, $_startVerse AS start_verse, $_endVerse AS end_verse, t.text,
              b.name AS book_name, b.abbr AS book_abbr, 0 AS added_at
-      FROM verse_references v $_textJoin
+      FROM verse_references v $_memberJoin $_referenceJoin
       JOIN books b ON b.id = v.book_id
       WHERE $clause
     ''', args);
@@ -261,13 +300,14 @@ class BibleRepository {
   Future<Set<int>> favoriteVerseIdsForChapter(int bookId, int chapter) async {
     final rows = await _db.rawQuery(
       '''
-      SELECT cv.verse_id
+      SELECT $_displayId AS verse_id
       FROM collection_verses cv
       JOIN collections c ON c.id = cv.collection_id AND c.is_favorites = 1
       JOIN verse_references v ON v.id = cv.verse_id
+      $_memberJoin
       WHERE v.book_id = ? AND v.chapter = ?
     ''',
-      [bookId, chapter],
+      [..._editionArgs, bookId, chapter],
     );
     return {for (final r in rows) r['verse_id'] as int};
   }
@@ -294,17 +334,18 @@ class BibleRepository {
   Future<List<SavedVerse>> versesIn(int collectionId) async {
     final rows = await _db.rawQuery(
       '''
-      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse,
+      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse, $_startVerse AS start_verse, $_endVerse AS end_verse,
              COALESCE(t.text, 'Versículo no disponible en esta versión') AS text,
              b.name AS book_name, b.abbr AS book_abbr, cv.added_at AS added_at
       FROM collection_verses cv
       JOIN verse_references v ON v.id = cv.verse_id
-      LEFT $_textJoin
+      $_memberJoin
+      LEFT $_referenceJoin
       JOIN books  b ON b.id = v.book_id
       WHERE cv.collection_id = ?
       ORDER BY cv.added_at DESC, v.book_id, v.chapter, v.verse
     ''',
-      [..._editionArgs, collectionId],
+      [..._editionArgs, ..._editionArgs, collectionId],
     );
     return rows.map(SavedVerse.fromRow).toList(growable: false);
   }
@@ -314,12 +355,13 @@ class BibleRepository {
   Future<Map<int, int>> highlightsForChapter(int bookId, int chapter) async {
     final rows = await _db.rawQuery(
       '''
-      SELECT vh.verse_id, vh.color
+      SELECT $_displayId AS verse_id, vh.color
       FROM verse_highlights vh
       JOIN verse_references v ON v.id = vh.verse_id
+      $_memberJoin
       WHERE v.book_id = ? AND v.chapter = ?
     ''',
-      [bookId, chapter],
+      [..._editionArgs, bookId, chapter],
     );
     return {for (final r in rows) r['verse_id'] as int: r['color'] as int};
   }
@@ -390,17 +432,18 @@ class BibleRepository {
   Future<List<SavedVerse>> versesByColor(int color) async {
     final rows = await _db.rawQuery(
       '''
-      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse,
+      SELECT v.id AS verse_id, v.book_id, v.chapter, v.verse, $_startVerse AS start_verse, $_endVerse AS end_verse,
              COALESCE(t.text, 'Versículo no disponible en esta versión') AS text,
              b.name AS book_name, b.abbr AS book_abbr, vh.added_at AS added_at
       FROM verse_highlights vh
       JOIN verse_references v ON v.id = vh.verse_id
-      LEFT $_textJoin
+      $_memberJoin
+      LEFT $_referenceJoin
       JOIN books  b ON b.id = v.book_id
       WHERE vh.color = ?
       ORDER BY vh.added_at DESC, v.book_id, v.chapter, v.verse
     ''',
-      [..._editionArgs, color],
+      [..._editionArgs, ..._editionArgs, color],
     );
     return rows.map(SavedVerse.fromRow).toList(growable: false);
   }

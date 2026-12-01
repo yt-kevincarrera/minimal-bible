@@ -6,6 +6,8 @@ import 'package:sqflite/sqflite.dart';
 
 import 'books.dart';
 
+typedef PassageText = ({int end, String text});
+
 class BibleEdition {
   const BibleEdition(this.id, this.name, this.credit);
 
@@ -117,7 +119,19 @@ class BibleEditionStore {
       }, conflictAlgorithm: ConflictAlgorithm.ignore);
     }
     await batch.commit(noResult: true);
+    await createRangeTables(db);
     await BibleEditionStore(db).registerBundledReferences();
+  }
+
+  static Future<void> createRangeTables(DatabaseExecutor db) async {
+    await db.execute('ALTER TABLE edition_verses ADD COLUMN end_verse INTEGER');
+    await db.execute('''
+      CREATE TABLE edition_range_members (
+        edition_id TEXT NOT NULL, book_id INTEGER NOT NULL,
+        member_id INTEGER NOT NULL, start_id INTEGER NOT NULL,
+        PRIMARY KEY(edition_id, book_id, member_id)
+      )
+    ''');
   }
 
   Future<void> registerBundledReferences() => db.execute('''
@@ -200,20 +214,27 @@ class BibleEditionStore {
     String edition,
     int book,
     String digest,
-    Map<int, Map<int, String>> chapters,
+    Map<int, Map<int, PassageText>> chapters,
   ) async {
     final refs = db.batch();
     for (final chapter in chapters.entries) {
-      for (final verse in chapter.value.keys) {
-        refs.insert(
-          'verse_references',
-          _reference(book, chapter.key, verse),
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
+      for (final part in chapter.value.entries) {
+        for (var verse = part.key; verse <= part.value.end; verse++) {
+          refs.insert(
+            'verse_references',
+            _reference(book, chapter.key, verse),
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+        }
       }
     }
     await refs.commit(noResult: true);
 
+    await db.delete(
+      'edition_range_members',
+      where: 'edition_id = ? AND book_id = ?',
+      whereArgs: [edition, book],
+    );
     await db.delete(
       'edition_verses',
       where: 'edition_id = ? AND book_id = ?',
@@ -224,14 +245,32 @@ class BibleEditionStore {
       for (final verse in chapter.value.entries) {
         batch.rawInsert(
           '''
-          INSERT INTO edition_verses(edition_id, book_id, reference_id, text)
-          SELECT ?, book_id, id, ? FROM verse_references
+          INSERT INTO edition_verses(edition_id, book_id, reference_id, text, end_verse)
+          SELECT ?, book_id, id, ?, ? FROM verse_references
           WHERE book_id = ? AND chapter = ? AND verse = ?
         ''',
-          [edition, verse.value, book, chapter.key, verse.key],
+          [
+            edition,
+            verse.value.text,
+            verse.value.end,
+            book,
+            chapter.key,
+            verse.key,
+          ],
         );
       }
     }
+    batch.rawInsert(
+      '''
+      INSERT INTO edition_range_members(edition_id, book_id, member_id, start_id)
+      SELECT t.edition_id, t.book_id, m.id, v.id
+      FROM edition_verses t JOIN verse_references v ON v.id=t.reference_id
+      JOIN verse_references m ON m.book_id=v.book_id AND m.chapter=v.chapter
+        AND m.verse BETWEEN v.verse + 1 AND t.end_verse
+      WHERE t.edition_id=? AND t.book_id=? AND t.end_verse>v.verse
+    ''',
+      [edition, book],
+    );
     batch.insert('edition_books', {
       'edition_id': edition,
       'book_id': book,

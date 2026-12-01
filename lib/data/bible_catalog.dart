@@ -97,7 +97,7 @@ Future<void> installBibleEdition(
   final store = BibleEditionStore(db);
   final changed = edition.changedBooks(await store.digests(edition.info.id));
   final client = transport ?? http.Client();
-  final contents = <int, Map<int, Map<int, String>>>{};
+  final contents = <int, Map<int, Map<int, PassageText>>>{};
   try {
     for (final entry in changed.entries) {
       final book = entry.key;
@@ -155,7 +155,7 @@ Future<void> installBibleEdition(
   }
 }
 
-Map<int, Map<int, String>> _decodeBook((int, Uint8List) input) {
+Map<int, Map<int, PassageText>> _decodeBook((int, Uint8List) input) {
   final (id, bytes) = input;
   final json = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
   final chapters = json['chapters'] as Map<String, dynamic>;
@@ -176,12 +176,25 @@ Map<int, Map<int, String>> _decodeBook((int, Uint8List) input) {
   };
 }
 
-Map<int, String> _decodeVerses(Map<String, dynamic> verses) {
+Map<int, PassageText> _decodeVerses(Map<String, dynamic> verses) {
   if (verses.isEmpty) throw const FormatException('Capítulo vacío');
-  return {
-    for (final verse in verses.entries)
-      _number(verse.key, 999): _verseText(verse.value as String),
-  };
+  final result = <int, PassageText>{};
+  final occupied = <int>{};
+  for (final verse in verses.entries) {
+    final bounds = verse.key.split('-');
+    final start = _number(bounds.first, 999);
+    final end = _number(bounds.last, 999);
+    if (bounds.length > 2 || (bounds.length == 2 && end <= start)) {
+      throw const FormatException('Rango de versículos inválido');
+    }
+    for (var n = start; n <= end; n++) {
+      if (!occupied.add(n)) {
+        throw const FormatException('Versículos superpuestos');
+      }
+    }
+    result[start] = (end: end, text: _verseText(verse.value as String));
+  }
+  return result;
 }
 
 int _number(String value, int max) {

@@ -29,6 +29,22 @@ def references(entries, maximum):
         yield key, value
 
 
+def validate_verses(verses):
+    if not isinstance(verses, dict) or not verses:
+        raise ValueError("Capítulo vacío")
+    occupied = set()
+    for label, text in verses.items():
+        if not re.fullmatch(r"[1-9][0-9]{0,2}(?:-[1-9][0-9]{0,2})?", label):
+            raise ValueError(f"Referencia inválida: {label}")
+        bounds = [int(n) for n in label.split("-")]
+        if len(bounds) == 2 and bounds[0] >= bounds[1]:
+            raise ValueError(f"Rango inválido: {label}")
+        numbers = range(bounds[0], bounds[-1] + 1)
+        if not occupied.isdisjoint(numbers) or not isinstance(text, str) or not text.strip():
+            raise ValueError(f"Versículo inválido: {label}")
+        occupied.update(numbers)
+
+
 def package_edition(item, input_directory, output):
     edition_id = item["id"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", edition_id) or edition_id == "bundled":
@@ -49,9 +65,7 @@ def package_edition(item, input_directory, output):
     for index, key in enumerate(keys, start=1):
         chapters = {}
         for chapter, verses in references(books[key], 200):
-            verses = dict(references(verses, 999))
-            if not all(isinstance(text, str) and text.strip() for text in verses.values()):
-                raise ValueError(f"Texto inválido en {key} {chapter}")
+            validate_verses(verses)
             chapters[chapter] = verses
         if set(chapters) != {str(n) for n in range(1, len(chapters) + 1)}:
             raise ValueError(f"Capítulos incompletos en {key}")

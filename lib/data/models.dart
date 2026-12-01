@@ -27,6 +27,9 @@ class Verse {
   final int bookId;
   final int chapter;
   final int verse;
+  final int? endVerse;
+  String get verseLabel =>
+      endVerse != null && endVerse! > verse ? '$verse–$endVerse' : '$verse';
   final String text;
 
   const Verse({
@@ -34,6 +37,7 @@ class Verse {
     required this.bookId,
     required this.chapter,
     required this.verse,
+    this.endVerse,
     required this.text,
   });
 
@@ -42,6 +46,7 @@ class Verse {
     bookId: r['book_id'] as int,
     chapter: r['chapter'] as int,
     verse: r['verse'] as int,
+    endVerse: r['end_verse'] as int?,
     text: r['text'] as String,
   );
 }
@@ -57,8 +62,21 @@ final _reNotWord = RegExp(r'[^a-z0-9\s]');
 final _reSpaces = RegExp(r'\s+');
 
 const _topicStopwords = {
-  'de', 'del', 'la', 'el', 'los', 'las', 'y', 'a', 'en',
-  'un', 'una', 'que', 'con', 'por', 'para',
+  'de',
+  'del',
+  'la',
+  'el',
+  'los',
+  'las',
+  'y',
+  'a',
+  'en',
+  'un',
+  'una',
+  'que',
+  'con',
+  'por',
+  'para',
 };
 
 /// Normaliza para comparar temas: minúsculas, sin tildes y sin signos, pero
@@ -133,6 +151,9 @@ class SearchHit {
   final String bookAbbr;
   final int chapter;
   final int verse;
+  final int? endVerse;
+  String get verseLabel =>
+      endVerse != null && endVerse! > verse ? '$verse–$endVerse' : '$verse';
   final String text;
   final String snippet;
 
@@ -142,11 +163,12 @@ class SearchHit {
     required this.bookAbbr,
     required this.chapter,
     required this.verse,
+    this.endVerse,
     required this.text,
     required this.snippet,
   });
 
-  String get reference => '$bookName $chapter:$verse';
+  String get reference => '$bookName $chapter:$verseLabel';
 }
 
 class Collection {
@@ -177,6 +199,11 @@ class SavedVerse {
   final String bookAbbr;
   final int chapter;
   final int verse;
+  final int? startVerse;
+  final int? endVerse;
+  String get verseLabel => endVerse != null && endVerse! > (startVerse ?? verse)
+      ? '${startVerse ?? verse}–$endVerse'
+      : '$verse';
   final String text;
   final int
   addedAt; // marca de lote: versículos guardados juntos comparten esto
@@ -188,6 +215,8 @@ class SavedVerse {
     required this.bookAbbr,
     required this.chapter,
     required this.verse,
+    this.startVerse,
+    this.endVerse,
     required this.text,
     this.addedAt = 0,
   });
@@ -199,11 +228,13 @@ class SavedVerse {
     bookAbbr: r['book_abbr'] as String,
     chapter: r['chapter'] as int,
     verse: r['verse'] as int,
+    startVerse: r['start_verse'] as int?,
+    endVerse: r['end_verse'] as int?,
     text: r['text'] as String,
     addedAt: (r['added_at'] as int?) ?? 0,
   );
 
-  String get reference => '$bookName $chapter:$verse';
+  String get reference => '$bookName $chapter:$verseLabel';
 }
 
 /// Grupo de versículos guardados/coloreados en una misma acción.

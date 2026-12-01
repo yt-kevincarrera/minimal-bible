@@ -17,7 +17,7 @@ class BibleDatabase {
 
   final String? databasePath;
 
-  static const _dbVersion = 6;
+  static const _dbVersion = 7;
   static const _dbFile = 'minimal_bible.db';
 
   late final Database _db;
@@ -64,7 +64,11 @@ class BibleDatabase {
           await _seedHeadings(db);
         }
         if (oldV < 5) await _repairVerseText(db);
-        if (oldV < 6) await BibleEditionStore.createTables(db);
+        if (oldV < 6) {
+          await BibleEditionStore.createTables(db);
+        } else if (oldV < 7) {
+          await BibleEditionStore.createRangeTables(db);
+        }
       },
     );
 

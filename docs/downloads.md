@@ -6,6 +6,8 @@ La lectura y la búsqueda funcionan sin conexión una vez instalada la edición.
 
 Guarda las fuentes autorizadas fuera del repo. El importador acepta un JSON por edición con claves de libro canónicas del 1 al 66, o los nombres descritos en [Datos bíblicos](../assets/data/README.md). Cada libro contiene un mapa de capítulos y cada capítulo un mapa de versículos.
 
+Desde la versión 1.3, una clave como `"1-3"` identifica un pasaje que abarca esos tres versículos. Publica estas ediciones en `bibles-ranges.json`. Los instaladores anteriores consultan `bibles.json`, que conserva las ediciones con versículos individuales. Adjunta ambos catálogos a cada nueva release de la app.
+
 En una carpeta privada, crea `bible-sources.json` junto al texto de cada edición habilitada. Usa el aviso exacto que autorizó su editorial.
 
 ```json

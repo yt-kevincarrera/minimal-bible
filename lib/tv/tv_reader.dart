@@ -291,7 +291,7 @@ class _TvReaderState extends ConsumerState<TvReader>
         .firstOrNull;
     final title = ids.length > 1
         ? '${ids.length} versículos'
-        : '${book?.name} $_chapter:${_verses[_index].verse}';
+        : '${book?.name} $_chapter:${_verses[_index].verseLabel}';
     await tvPanel<void>(context, title, [
       if (ids.length == 1)
         Text(
@@ -319,7 +319,10 @@ class _TvReaderState extends ConsumerState<TvReader>
             final repo = await ref.read(repositoryProvider.future);
             final id = await repo.favoritesId();
             if (removeFavorites) {
-              await repo.removeVersesFromCollection(id, ids);
+              await repo.removeVersesFromCollection(
+                id,
+                await repo.passageReferences(ids),
+              );
             } else {
               await repo.addVersesToCollection(id, ids);
             }
@@ -347,11 +350,10 @@ class _TvReaderState extends ConsumerState<TvReader>
         icon: Icons.format_color_reset,
         onPressed: () {
           Navigator.pop(context);
-          _mutate(
-            () async => (await ref.read(
-              repositoryProvider.future,
-            )).removeHighlights(ids),
-          );
+          _mutate(() async {
+            final repo = await ref.read(repositoryProvider.future);
+            await repo.removeHighlights(await repo.passageReferences(ids));
+          });
         },
       ),
       TvButton(
@@ -378,7 +380,7 @@ class _TvReaderState extends ConsumerState<TvReader>
           Navigator.pop(context);
           final text = _verses
               .where((v) => ids.contains(v.id))
-              .map((v) => '${book?.name} $_chapter:${v.verse}\n${v.text}')
+              .map((v) => '${book?.name} $_chapter:${v.verseLabel}\n${v.text}')
               .join('\n\n');
           await Clipboard.setData(ClipboardData(text: text));
           try {
@@ -543,7 +545,9 @@ class _TvReaderState extends ConsumerState<TvReader>
                       for (final v in verses) {
                         _nodes.putIfAbsent(
                           v.id,
-                          () => FocusNode(debugLabel: 'Versículo ${v.verse}'),
+                          () => FocusNode(
+                            debugLabel: 'Versículo ${v.verseLabel}',
+                          ),
                         );
                       }
                       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -624,7 +628,7 @@ class _TvReaderState extends ConsumerState<TvReader>
                                       ),
                                       const SizedBox(height: 14),
                                       Text(
-                                        'Versículo ${verses[_index].verse} de ${verses.length}',
+                                        'Versículo ${verses[_index].verseLabel} de ${verses.last.endVerse ?? verses.last.verse}',
                                         style: TextStyle(
                                           fontSize: 18,
                                           color: colors.inkSoft,
@@ -769,7 +773,7 @@ class _TvReaderState extends ConsumerState<TvReader>
                                             },
                                             child: Semantics(
                                               label:
-                                                  '${book?.name} $_chapter:${verses[i].verse}${favorites.contains(verses[i].id) ? ', favorito' : ''}${_selection.contains(verses[i].id) ? ', seleccionado' : ''}${audio.isFor(_bookId, _chapter) && audio.verse == verses[i].verse ? ', ${audio.status == TtsStatus.playing ? 'reproduciendo' : 'en pausa'}' : ''}',
+                                                  '${book?.name} $_chapter:${verses[i].verseLabel}${favorites.contains(verses[i].id) ? ', favorito' : ''}${_selection.contains(verses[i].id) ? ', seleccionado' : ''}${audio.isFor(_bookId, _chapter) && audio.verse == verses[i].verse ? ', ${audio.status == TtsStatus.playing ? 'reproduciendo' : 'en pausa'}' : ''}',
                                               child: Row(
                                                 crossAxisAlignment:
                                                     CrossAxisAlignment.start,
@@ -777,7 +781,7 @@ class _TvReaderState extends ConsumerState<TvReader>
                                                   SizedBox(
                                                     width: 36,
                                                     child: Text(
-                                                      '${verses[i].verse}',
+                                                      verses[i].verseLabel,
                                                       style: TextStyle(
                                                         fontSize: 18,
                                                         color: colors.accent,
@@ -951,6 +955,11 @@ class _TvReaderState extends ConsumerState<TvReader>
 }
 
 int mathIndex(List<Verse> verses, int? wanted) {
-  final index = verses.indexWhere((v) => v.verse == wanted);
+  final index = verses.indexWhere(
+    (v) =>
+        wanted != null &&
+        v.verse <= wanted &&
+        wanted <= (v.endVerse ?? v.verse),
+  );
   return index < 0 ? 0 : index;
 }

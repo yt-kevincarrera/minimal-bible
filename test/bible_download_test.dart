@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -172,4 +173,85 @@ void main() {
     expect((await edition.versesIn(favorites)).single.verseId, 42);
     expect((await updated.estimate(db)).hasChanges, isFalse);
   });
+
+  test(
+    'preserves a saved interior reference while reading grouped verses',
+    () async {
+      final database = BibleDatabase(databasePath: inMemoryDatabasePath);
+      await database.open();
+      addTearDown(database.close);
+      final db = database.db;
+      final store = BibleEditionStore(db);
+      final original = BibleRepository(db);
+      final id = await store.ensureReference(1, 2, 2);
+      final favorites = await original.favoritesId();
+      await original.addVersesToCollection(favorites, [id]);
+      await original.setHighlight([id], 3);
+
+      const editionId = 'grouped';
+      await db.transaction(
+        (txn) => BibleEditionStore(txn).replaceBook(editionId, 1, 'digest', {
+          2: {1: (end: 3, text: 'Pasaje agrupado')},
+        }),
+      );
+      final grouped = BibleRepository(db, editionId: editionId);
+      final verse = (await grouped.chapter(1, 2)).single;
+      expect(verse.verseLabel, '1–3');
+      expect(
+        (await grouped.search('agrupado')).single.reference,
+        'Génesis 2:1–3',
+      );
+      final saved = (await grouped.versesIn(favorites)).single;
+      expect(saved.verseId, id);
+      expect(saved.verseLabel, '1–3');
+      expect(saved.text, verse.text);
+      expect(
+        (await grouped.versesByRefs([
+          [1, 2, 2],
+        ])).single.text,
+        verse.text,
+      );
+      expect(await grouped.favoriteVerseIdsForChapter(1, 2), {verse.id});
+      expect((await grouped.highlightsForChapter(1, 2))[verse.id], 3);
+      expect((await original.versesIn(favorites)).single.verseId, id);
+      expect(await grouped.passageReferences([verse.id]), contains(id));
+    },
+  );
+  test(
+    'upgrades an installed version 6 database with a selected edition',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('bible-upgrade-');
+      addTearDown(() => temp.delete(recursive: true));
+      final path = '${temp.path}/bible.db';
+      final before = BibleDatabase(databasePath: path);
+      await before.open();
+      final store = BibleEditionStore(before.db);
+      const edition = BibleEdition('previous', 'Anterior', 'Crédito');
+      await store.saveEdition(edition);
+      await store.replaceBook(edition.id, 1, 'old', {
+        1: {1: (end: 1, text: 'Texto instalado')},
+      });
+      await store.select(edition);
+      final repo = BibleRepository(before.db, editionId: edition.id);
+      final verse = (await repo.chapter(1, 1)).single;
+      final fav = await repo.favoritesId();
+      await repo.addVersesToCollection(fav, [verse.id]);
+      await repo.setHighlight([verse.id], 4);
+      await before.db.execute('DROP TABLE edition_range_members');
+      await before.db.execute(
+        'ALTER TABLE edition_verses DROP COLUMN end_verse',
+      );
+      await before.db.execute('PRAGMA user_version=6');
+      await before.close();
+
+      final after = BibleDatabase(databasePath: path);
+      await after.open();
+      addTearDown(after.close);
+      expect((await BibleEditionStore(after.db).active())?.id, edition.id);
+      final updated = BibleRepository(after.db, editionId: edition.id);
+      expect((await updated.chapter(1, 1)).single.text, verse.text);
+      expect((await updated.versesIn(fav)).single.verseId, verse.id);
+      expect((await updated.highlightsForChapter(1, 1))[verse.id], 4);
+    },
+  );
 }

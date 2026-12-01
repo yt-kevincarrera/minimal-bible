@@ -227,7 +227,7 @@ class _GroupTileState extends ConsumerState<_GroupTile> {
                         ),
                         children: [
                           TextSpan(
-                            text: '${v.verse} ',
+                            text: '${v.verseLabel} ',
                             style: TextStyle(
                               color: colors.accent,
                               fontWeight: FontWeight.w700,
