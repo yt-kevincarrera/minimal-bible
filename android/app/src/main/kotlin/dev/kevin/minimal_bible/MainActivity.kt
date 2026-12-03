@@ -5,6 +5,7 @@ import android.app.UiModeManager
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -226,9 +227,21 @@ class MainActivity : AudioServiceActivity() {
             "La actualización no corresponde a esta aplicación"
         }
         val signingKeys = signatures(installed)
-        require(signingKeys.isNotEmpty() && signingKeys == signatures(candidate)) {
+        require(signingKeys.isNotEmpty() &&
+            (signingKeys == signatures(candidate) || rotatedFrom(candidate, signingKeys))) {
             "La firma de la actualización no coincide con la aplicación instalada"
         }
+    }
+
+    /**
+     * Whether [candidate] carries a signing lineage that includes the [installed] key, so it
+     * replaces that key with a newer one. Android checks the lineage again when it installs.
+     */
+    private fun rotatedFrom(candidate: PackageInfo, installed: Set<Signature>): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        val info = candidate.signingInfo ?: return false
+        if (info.hasMultipleSigners() || !info.hasPastSigningCertificates()) return false
+        return info.signingCertificateHistory.orEmpty().toSet().containsAll(installed)
     }
 
     @Suppress("DEPRECATION")
